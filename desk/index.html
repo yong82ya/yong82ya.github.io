@@ -2158,7 +2158,7 @@ async function loadInk(meta){
 }
 function markDirty(pg){
   V.dirty.add(pg); setPill('pending','저장 대기');
-  clearTimeout(V.saveT); V.saveT=setTimeout(flushInk, 1200);
+  clearTimeout(V.saveT); V.saveT=setTimeout(flushInk, 700);
 }
 async function flushInk(){
   if(!cap.db){ refreshPill(); return; }
@@ -2223,7 +2223,7 @@ function cssH(i){ return V.sizes[i][1]*pscale(i); }
 function buildPages(){
   computeBase();
   const frag=document.createDocumentFragment();
-  V.io = new IntersectionObserver(onIntersect,{root:scroller, rootMargin:'120% 0px'});
+  V.io = new IntersectionObserver(onIntersect,{root:scroller, rootMargin:LOW_MEM?'45% 0px':'120% 0px'});
   for(let i=0;i<V.n;i++){
     const d=el('div','page'); d.dataset.i=i;
     const c=el('canvas','pdf'), ink=el('canvas','ink');
@@ -2258,7 +2258,7 @@ async function pumpRender(){
 }
 function pxRatio(P){
   const dpr=Math.min(window.devicePixelRatio||1, 2);
-  const w=cssW(P.i), h=cssH(P.i); const max=LOW_MEM?3e6:6e6;
+  const w=cssW(P.i), h=cssH(P.i); const max=LOW_MEM?2.2e6:6e6;   // a tablet has little memory: about 1240×1750 px per page is plenty sharp
   return Math.min(dpr, Math.sqrt(max/(w*h)));
 }
 async function renderPage(P){
@@ -2282,10 +2282,14 @@ async function renderPage(P){
   off.width=off.height=0;
   P.lab.hidden=true; P.rendered=key;
   sizeInk(P); drawInk(P);
+  if(LOW_MEM) setTimeout(()=>{ try{ page.cleanup(); }catch{} },0);   // let go of the big decoded scan images once drawn
 }
+// after the reader moves on, pages kept "just in case" are emptied too
+const KEEP=LOW_MEM?1:2;
+function sweepPages(){ for(const P of V.pages){ if(!P.visible && P.rendered && Math.abs(P.i+1-V.cur)>KEEP) releasePage(P); } }
 function releasePage(P){
   P.task?.cancel?.(); P.task=null;
-  if(Math.abs(P.i+1-V.cur)<=2) return;
+  if(Math.abs(P.i+1-V.cur)<=KEEP) return;
   P.canvas.width=P.canvas.height=0; P.ink.width=P.ink.height=0; P.rendered=0; P.lab.hidden=false;
   V.pdf?.getPage(P.i+1).then(pg=>pg.cleanup()).catch(()=>{});
 }
@@ -3364,7 +3368,7 @@ $('#flipBtn').onclick=()=>{ if(editing) commitText(); V.flip=!V.flip; try{ local
   scroller.addEventListener('touchend',e=>{ const a=sw; sw=null; if(!a || a.stylus || act || editing) return; if(V.finger && V.tool!=='hand') return;
     const t=e.changedTouches[0]; const dx=t.clientX-a.x, dy=t.clientY-a.y;
     if(Date.now()-a.t<700 && Math.abs(dx)>60 && Math.abs(dx)>2*Math.abs(dy) && scroller.scrollWidth<=scroller.clientWidth+4) flipBy(dx<0?1:-1); },{passive:true}); }
-function setCur(n){ if(V.cur===n) return; V.cur=n; if(document.activeElement!==$('#pageIn')) $('#pageIn').value=n; saveLastPage(false); }
+function setCur(n){ if(V.cur===n) return; V.cur=n; if(document.activeElement!==$('#pageIn')) $('#pageIn').value=n; saveLastPage(false); clearTimeout(V.sweepT); V.sweepT=setTimeout(sweepPages,400); }
 let scrollRaf=0;
 scroller.addEventListener('scroll',()=>{ if(scrollRaf) return; scrollRaf=requestAnimationFrame(()=>{ scrollRaf=0; updateCur(); }); },{passive:true});
 function updateCur(){
@@ -5090,6 +5094,30 @@ async function openPptx(file){
   storeNewDoc(meta, pdfFile);
 }
 
+/* ================= reopen after the tablet closed the app =================
+   iPadOS shuts a web app down when memory runs low; it then starts again on the home screen.
+   What is open (and the page) is noted every few seconds; on the next start it is opened again.
+   If the same document closed the app twice in a row, it is not reopened a third time. */
+const RESUME='desk.resume'; const bootAt=Date.now();
+const rsGet=()=>{ try{ return JSON.parse(localStorage.getItem(RESUME)||'null'); }catch{ return null; } };
+const rsSet=v=>{ try{ v?localStorage.setItem(RESUME,JSON.stringify(v)):localStorage.removeItem(RESUME); }catch{} };
+function rsNote(){
+  let m=null, page=0;
+  if(!$('#viewer').hidden && V.meta && !V.meta.local){ m=V.meta; page=V.cur; }
+  else if(!$('#editor').hidden && ED.meta && !ED.meta.local) m=ED.meta;
+  else if(!$('#sheetv').hidden && SH.meta && !SH.meta.local) m=SH.meta;
+  if(!m){ if(!$('#home').hidden) rsSet(null); return; }
+  const old=rsGet(); rsSet({id:m.id,page,t:Date.now(),tries:(old?.id===m.id && Date.now()-bootAt<20000)?(old.tries||0):0});
+}
+setInterval(rsNote,3000); document.addEventListener('visibilitychange',()=>{ if(document.hidden) rsNote(); });
+async function resumeIfClosed(){
+  const r=rsGet(); if(!r?.id) return; if(Date.now()-r.t>12*3600e3){ rsSet(null); return; }
+  if((r.tries||0)>=2){ rsSet(null); toast('이 문서를 열다가 앱이 두 번 닫혀서 자동으로 다시 열지 않았어요. 보관함에서 직접 열어 주세요',6000); return; }
+  const m=library.find(x=>x.id===r.id); if(!m) return;
+  rsSet({...r,tries:(r.tries||0)+1,t:Date.now()});
+  try{ await openFromLibrary(m); if(r.page && V.meta?.id===m.id) goToPage(r.page,false); toast('보던 문서를 다시 열었어요',2500); }catch(e){ console.warn('resume',e); }
+}
+
 function noAiHint(){
   const o=$('#sumOut'); o.innerHTML='<p class="ai-hint">이 앱에서 AI를 쓰려면 <b>제미나이 무료 키</b>를 연결하세요. 아니면 글을 복사해서 클로드 버전에서 요약할 수 있어요.</p>'; const g=el('button','btn btn-primary','제미나이 연결하기'); g.style.cssText='margin:8px 8px 0 0'; g.onclick=()=>openAiPanel(); o.append(g);
   const b=el('button','btn btn-ghost',(matchMedia('(display-mode: standalone)').matches||navigator.standalone)?'글 복사하기':'글 복사하고 클로드 버전 열기'); b.style.marginTop='8px'; b.onclick=copyToClaude; o.append(b);
@@ -5106,7 +5134,7 @@ async function copyToClaude(){
   if(ok && appMode){ toast('글을 복사했습니다 · Claude 앱이나 사파리에서 클로드 버전 문서 작업대를 열고, 새 문서에 붙여넣은 뒤 AI → 강의 녹음 정리를 누르세요',9000); return; }
   if(ok){ const w=window.open('https://claude.ai/artifact/11Yd9qdJcCkHJpmH19voWZ','_blank'); if(!w) setTimeout(()=>location.href='https://claude.ai/artifact/11Yd9qdJcCkHJpmH19voWZ',1200); }
 }
-const DESK_BUILD='11-20 11:17';
+const DESK_BUILD='11-21 23:24';
 // settings panel: connect Gemini with the person's own free key (kept on this device only)
 function openAiPanel(){
   const A=window.DESK_AI; const scrim=$('#scrim'); $('#sheetTitle').textContent='AI 연결'; const body=$('#sheetBody'); body.replaceChildren();
@@ -5266,7 +5294,7 @@ setTool(V.tool);
   setStoreLine(); if(window.DRIVE) driveLine(); whereTag();
   loadDeco();
   await loadLibrary();
-  deskShareIn();
+  const shared=/[?&]share=1/.test(location.search); await deskShareIn(); if(!shared) await resumeIfClosed();
 })();
 </script>
 

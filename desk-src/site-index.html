@@ -972,7 +972,11 @@ async function askDelete(m){
   const v = await sheet('보관함에서 삭제할까요?', `"${m.name}"와 이 문서에 한 필기가 모두 지워집니다. 되돌릴 수 없습니다.`,
     [{label:'취소',value:false},{label:'삭제',value:true,cls:'btn-danger'}]);
   if(!v) return;
-  try{
+  try{ await deleteDocNow(m); toast('삭제했습니다'); }
+  catch(e){ console.warn(e); toast('삭제하지 못했습니다. 다시 시도해 주세요.'); }
+}
+async function deleteDocNow(m){
+  {
     const ink = await inkCol(m.id).limit(1000).get();
     for(const d of ink.docs) await inkCol(m.id).doc(d.id).delete();
     const mem = await docRef(m.id).collection('memos').limit(500).get();
@@ -984,8 +988,8 @@ async function askDelete(m){
     if(cap.assets) for(const id of (m.orig||[])){ try{ await cap.assets.delete(id); }catch{} }
     await docRef(m.id).delete();
     if(cap.assets){ for(const id of assetIds(m)){ try{ await cap.assets.delete(id); }catch(e){ console.warn(e); } } }
-    library = library.filter(x=>x.id!==m.id); renderShelf(); toast('삭제했습니다');
-  }catch(e){ console.warn(e); toast('삭제하지 못했습니다. 다시 시도해 주세요.'); }
+    library = library.filter(x=>x.id!==m.id); renderShelf();
+  }
 }
 
 /* file intake */

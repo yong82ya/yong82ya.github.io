@@ -4,6 +4,21 @@ window.deskToast=(m,ms)=>toast(m,ms);
 window.deskOpenFile=f=>openLocalFile(f);
 window.deskBundle=fl=>bundleImages(fl);
 window.deskBusyIds=()=>[V.meta?.id, ED.meta?.id, SH.meta?.id].filter(Boolean);
+// 드라이브 '문서 작업대/분류요청.json'으로 받은 정리 요청: 문서를 폴더로 옮기고, 지우라는 문서는 지움
+window.deskApplyFolders=async req=>{
+  await loadLibrary(); let moved=0, removed=0; const busy=new Set(window.deskBusyIds());
+  const addF=f=>{ if(f && !FOLDERS.includes(f)) FOLDERS.push(f); };
+  for(const f of (req.folders||[])) if(typeof f==='string') addF(f.trim().slice(0,30));
+  for(const mv of (req.moves||[])){
+    const m=library.find(x=>x.id===mv.id); if(!m) continue;
+    const f=typeof mv.folder==='string' && mv.folder.trim() ? mv.folder.trim().slice(0,30) : null;
+    addF(f); if((m.folder||null)===f) continue;
+    await setDocFolder(m,f); moved++;
+  }
+  if(cap.db){ try{ await docRef('folders').set({list:FOLDERS}); }catch(e){ console.warn('folders',e); } }
+  for(const id of (req.remove||[])){ const m=library.find(x=>x.id===id); if(!m || busy.has(id)) continue; try{ await deleteDocNow(m); removed++; }catch(e){ console.warn('remove',id,e); } }
+  renderShelf(); return {moved,removed};
+};
 const agoText=t=>{ if(!t) return '아직 안 함'; const s=(Date.now()-t)/1000; if(s<60) return '방금'; if(s<3600) return Math.floor(s/60)+'분 전'; if(s<86400) return Math.floor(s/3600)+'시간 전'; return new Date(t).toLocaleDateString('ko-KR'); };
 function driveLine(){
   const line=$('#storeLine'); const dot=line.querySelector('.dot'); const txt=line.lastChild; const D=window.DRIVE; if(!D) return;

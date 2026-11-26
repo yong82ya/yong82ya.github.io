@@ -105,6 +105,17 @@ async function sync(){
       if(!doc.deleted) for(const a of assetsIn(doc.entries)) wantBlobs.add(a);
     }
     { const d=DESK.raw.loadDirty(); for(const k of Object.keys(d)) if(known[k] && known[k]>=d[k]) delete d[k]; DESK.raw.saveDirty(d); } // replaced by a newer copy from Drive
+    // 2-1) a tidy-up request left in the 문서 작업대 folder (폴더 옮기기·지우기), applied once then put in the trash
+    let tidy=null;
+    try{
+      const reqs=await listAll(`'${F.root}' in parents and name='분류요청.json' and trashed=false`,'id');
+      for(const r of reqs){
+        const req=JSON.parse(await (await download(r.id)).text());
+        if(pulled){ await window.deskReload?.(); pulled=0; }
+        const res=await window.deskApplyFolders?.(req); if(res){ tidy=tidy||{moved:0,removed:0}; tidy.moved+=res.moved; tidy.removed+=res.removed; }
+        await api('PATCH',`${API}/files/${r.id}?fields=id`,JSON.stringify({trashed:true}),{'Content-Type':'application/json'});
+      }
+    }catch(e){ console.warn('tidy',e); }
     // 3) send this device's changes
     const d2=DESK.raw.loadDirty();
     for(const [id,t] of Object.entries(d2)){
@@ -123,6 +134,7 @@ async function sync(){
     S.inbox.sort((a,b)=>(b.modifiedTime||'').localeCompare(a.modifiedTime||''));
     S.last=Date.now(); ls.set('desk.drive.last',S.last);
     if(pulled) await window.deskReload?.();
+    if(tidy) window.deskToast?.(`정리 요청을 반영했습니다 · ${tidy.moved}개 폴더 이동`+(tidy.removed?` · ${tidy.removed}개 삭제`:''),5000);
     emit();
     // originals for documents that just arrived, in the background
     for(const a of wantBlobs){ try{ if(!(await DESK.raw.getBlob(a))) await fetchBlob(a); }catch(e){ console.warn('blob',a,e); } }

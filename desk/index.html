@@ -4219,12 +4219,21 @@ function hideEditorBusy(){ $('#edBusy').hidden=true; }
    Each page is drawn as a picture (no font files needed), so the text in it is not selectable. */
 // The pieces a page may break between: paragraphs, and the rows of a table (a table that does not fit
 // is split between rows instead of jumping whole to the next page and leaving the page above nearly empty).
+// the text lines inside a table row, as [top,bottom] pairs measured from `ref` and divided by `s`
+function rowLines(tr,ref,s){ const out=[]; const rg=document.createRange(); const w=document.createTreeWalker(tr,NodeFilter.SHOW_TEXT);
+  for(let n=w.nextNode(); n; n=w.nextNode()){ if(!n.textContent.trim()) continue; rg.selectNodeContents(n); for(const r of rg.getClientRects()) if(r.height>0) out.push([(r.top-ref)/s,(r.bottom-ref)/s]); }
+  return out; }
 function breakUnits(root){ const out=[]; [...root.children].forEach((k,i)=>{ if(k.tagName==='TABLE' && k.rows.length>1) for(const r of k.rows) out.push({el:r,b:i,head:false}); else out.push({el:k,b:i,head:/^H[1-6]$/.test(k.tagName)}); }); return out; }
 // page breaks fall between paragraphs; only something taller than a page gets cut. Shared by the page lines on screen and the PDF.
 function pageStarts(items,M,IN){
   const starts=[M]; let y0=M;
+  // a tall table row may run over onto the next page (as in 한글/Word), cut between lines of text
+  const cutAt=(k,lim)=>{ const L=k.lines; if(!L?.length) return lim; let best=null;
+    for(const [t,b] of L){ const y=b+1; if(y<=y0+40 || y>lim) continue; if(L.some(([t2,b2])=>t2<y-1 && b2>y)) continue; if(best==null || y>best) best=y; }
+    return best??lim; };
   items.forEach((k,i)=>{ const {top,bot}=k;
     if(bot-y0<=IN) return;
+    if(k.lines && bot-top>IN*0.3){ if(top>=y0+IN){ y0=top; starts.push(y0); } while(bot-y0>IN){ y0=cutAt(k,y0+IN); starts.push(y0); } return; }
     if(top>y0 && bot-top<=IN){
       const pv=items[i-1];   // keep a heading together with what follows it
       y0 = pv && pv.head && pv.top>y0 && bot-pv.top<=IN ? pv.top : top;
@@ -4316,7 +4325,10 @@ async function paperToPdf(step){
     // from the screen, so page breaks and handwriting follow this measurement rather than the screen.
     const kids=[...art.children]; const units=breakUnits(art); const ar=art.getBoundingClientRect();
     let lay=null; try{ step?.('쪽 나누는 중'); lay=await measurePicture(art,css,units.length); }catch(e){ console.warn('measure',e); }
-    const uItems=units.map((u,j)=>{ const L=lay?.[j]; if(L) return {top:L.top,bot:L.bot,head:u.head}; const r=u.el.getBoundingClientRect(); return {top:r.top-ar.top,bot:r.bottom-ar.top,head:u.head}; });
+    const uItems=units.map((u,j)=>{ const r=u.el.getBoundingClientRect(); const sTop=r.top-ar.top, sBot=r.bottom-ar.top; const L=lay?.[j];
+      const top=L?L.top:sTop, bot=L?L.bot:sBot; const k=(bot-top)/Math.max(1,sBot-sTop);
+      const lines=u.el.tagName==='TR'?rowLines(u.el,ar.top,1).map(([a,b])=>[top+(a-sTop)*k, top+(b-sTop)*k]):null;
+      return {top,bot,head:u.head,lines}; });
     // whole paragraphs (a table = all its rows), for placing handwriting
     const items=kids.map(()=>({top:Infinity,bot:-Infinity})); units.forEach((u,j)=>{ const B=items[u.b]; B.top=Math.min(B.top,uItems[j].top); B.bot=Math.max(B.bot,uItems[j].bot); });
     items.forEach((B,i)=>{ if(!isFinite(B.top)){ B.top=kids[i].offsetTop; B.bot=B.top+kids[i].offsetHeight; } });
@@ -4438,7 +4450,7 @@ function dDraw(){
   DI.raf=0; if($('#editor').hidden) return;
   const ctx=dIn.getContext('2d'); const X=dXform(ctx,dIn); ctx.setTransform(1,0,0,1,0,0); ctx.clearRect(0,0,dIn.width,dIn.height);
   // where pages end: same rule as the PDF
-  const {s,r}=X; const items=breakUnits(paper).map(u=>{ const br=u.el.getBoundingClientRect(); return {top:(br.top-r.top)/s,bot:(br.bottom-r.top)/s,head:u.head}; });
+  const {s,r}=X; const items=breakUnits(paper).map(u=>{ const br=u.el.getBoundingClientRect(); return {top:(br.top-r.top)/s,bot:(br.bottom-r.top)/s,head:u.head,lines:u.el.tagName==='TR'?rowLines(u.el,r.top,s):null}; });
   const starts=pageStarts(items,PAGE.M,PAGE.IN); const pc=starts.length;
   const pe=$('#dPages'); pe.hidden=!paper.children.length; pe.textContent=`총 ${pc}쪽`;
   ctx.save(); ctx.font=`${12*X.dpr}px system-ui,sans-serif`; ctx.textAlign='right';
@@ -5150,7 +5162,7 @@ async function copyToClaude(){
   if(ok && appMode){ toast('글을 복사했습니다 · Claude 앱이나 사파리에서 클로드 버전 문서 작업대를 열고, 새 문서에 붙여넣은 뒤 AI → 강의 녹음 정리를 누르세요',9000); return; }
   if(ok){ const w=window.open('https://claude.ai/artifact/11Yd9qdJcCkHJpmH19voWZ','_blank'); if(!w) setTimeout(()=>location.href='https://claude.ai/artifact/11Yd9qdJcCkHJpmH19voWZ',1200); }
 }
-const DESK_BUILD='11-26 23:48';
+const DESK_BUILD='12-17 13:38';
 // settings panel: connect Gemini with the person's own free key (kept on this device only)
 function openAiPanel(){
   const A=window.DESK_AI; const scrim=$('#scrim'); $('#sheetTitle').textContent='AI 연결'; const body=$('#sheetBody'); body.replaceChildren();

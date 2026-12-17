@@ -3935,6 +3935,7 @@ async function hwpToHtml(bytes){
 
 /* ================= editor DOM → blocks (shared by DOCX / HWPX / TXT export) ================= */
 const BLOCK_TAGS=new Set(['P','DIV','H1','H2','H3','H4','LI','BLOCKQUOTE']);
+const BLOCK_SEL='p,div,h1,h2,h3,h4,li,blockquote,ul,ol,table,hr';
 function toBlocks(root){
   const out=[]; let pending=null;
   const flush=()=>{ if(pending){ out.push(pending); pending=null; } };
@@ -3944,7 +3945,8 @@ function toBlocks(root){
       if(n.nodeType!==1) continue; const tg=n.tagName;
       if(tg==='BR'){ runs.push({...st,br:true}); continue; }
       if(tg==='IMG'){ runs.push({...st,img:{src:n.getAttribute('src'),w:n.naturalWidth||+n.getAttribute('width')||300,h:n.naturalHeight||200,dw:n.width||+n.getAttribute('width')||0}}); continue; }
-      if(BLOCK_TAGS.has(tg)||tg==='TABLE'||tg==='UL'||tg==='OL'||tg==='HR'){ continue; }
+      if(tg==='TABLE'||tg==='UL'||tg==='OL'||tg==='HR'){ continue; }
+      if(BLOCK_TAGS.has(tg)){ if(runs.length && !runs[runs.length-1].br) runs.push({...st,br:true}); inlineRuns(n,st,runs); continue; }   // a stray block inside a line: keep its words
       const s={...st}; const cs=n.style;
       if(tg==='B'||tg==='STRONG'||/bold|[6-9]00/.test(cs.fontWeight)) s.b=true;
       if(tg==='I'||tg==='EM'||cs.fontStyle==='italic') s.i=true;
@@ -3969,7 +3971,7 @@ function toBlocks(root){
       if(tg==='TABLE'){ flush(); const rows=[]; for(const tr of n.querySelectorAll(':scope > tr, :scope > tbody > tr, :scope > thead > tr')){ const cells=[]; for(const td of tr.children){ const sub=toBlocks(td); cells.push({blocks:sub.length?sub:[{type:'p',runs:[]}],span:+td.getAttribute('colspan')||1}); } rows.push(cells); } out.push({type:'table',rows}); continue; }
       if(tg==='HR'){ flush(); out.push({type:'hr'}); continue; }
       if(BLOCK_TAGS.has(tg)){
-        const hasBlock=[...n.children].some(c=>BLOCK_TAGS.has(c.tagName)||['UL','OL','TABLE','HR'].includes(c.tagName));
+        const hasBlock=!!n.querySelector(BLOCK_SEL);   // blocks anywhere inside, not only as direct children
         if(hasBlock && tg!=='LI'){ flush(); walk(n,ctx); continue; }
         flush();
         const b={type:/^H\d$/.test(tg)?'h'+tg[1]:'p',runs:inlineRuns(n,{},[]),align:n.style.textAlign||null};
@@ -3979,6 +3981,7 @@ function toBlocks(root){
         if(tg==='LI' && hasBlock){ for(const c of n.children) if(c.tagName==='UL'||c.tagName==='OL') walk({childNodes:[c]},ctx); }
         continue;
       }
+      if(n.querySelector?.(BLOCK_SEL)){ flush(); walk(n,ctx); continue; }   // an inline wrapper around whole paragraphs
       if(!pending) pending={type:'p',runs:[],align:null};
       inlineRuns({childNodes:[n]},{},pending.runs);
     }
@@ -5162,7 +5165,7 @@ async function copyToClaude(){
   if(ok && appMode){ toast('글을 복사했습니다 · Claude 앱이나 사파리에서 클로드 버전 문서 작업대를 열고, 새 문서에 붙여넣은 뒤 AI → 강의 녹음 정리를 누르세요',9000); return; }
   if(ok){ const w=window.open('https://claude.ai/artifact/11Yd9qdJcCkHJpmH19voWZ','_blank'); if(!w) setTimeout(()=>location.href='https://claude.ai/artifact/11Yd9qdJcCkHJpmH19voWZ',1200); }
 }
-const DESK_BUILD='12-17 13:38';
+const DESK_BUILD='12-17 13:42';
 // settings panel: connect Gemini with the person's own free key (kept on this device only)
 function openAiPanel(){
   const A=window.DESK_AI; const scrim=$('#scrim'); $('#sheetTitle').textContent='AI 연결'; const body=$('#sheetBody'); body.replaceChildren();
